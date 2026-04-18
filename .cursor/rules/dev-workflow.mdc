@@ -1,0 +1,217 @@
+---
+alwaysApply: true
+---
+# 项目配置
+
+```yaml
+project:
+  name: "智能数据分析助手"
+  # Linear 工作台中的项目名称（与上一行「助手」差一字；list_issues / save_issue 的 project 参数必须用此值）
+  linear_project: "智能数据分析助理"
+  team: "NL2SQL"
+  repo: "https://github.com/huangyangjun1987/NL2SQL.git"
+  plan_file: ".cursor/plans/chatbi_系统规划_5e529f18.plan.md"
+
+labels:
+  phase_colors:
+    Phase 1: "#e74c3c"
+    Phase 2: "#f39c12"
+    Phase 3: "#3498db"
+    Phase 4: "#2ecc71"
+  category_colors:
+    frontend: "#61dafb"
+    backend: "#009688"
+    integration: "#9c27b0"
+```
+
+# 口语化开发流程管理
+
+当用户使用日常口语描述开发意图时，自动识别意图并执行对应的项目管理操作。所有 Linear 操作统一使用项目配置中的 **team** 与 **linear_project**（`project` 字段传 `智能数据分析助理`，勿用 `name` 里的「助手」）。
+
+---
+
+## 一、计划同步规则
+
+### 触发词
+
+「同步计划」「同步到 Linear」「把计划同步一下」「更新 Linear 任务」「同步 Phase N」「把第 N 阶段同步一下」
+
+### 解析规则
+
+从 plan_file 中读取 Markdown，按结构映射为 Linear Issue 层级：
+
+| Markdown 结构 | Linear 映射 | 示例 |
+|--------------|-------------|------|
+| `## Phase N: 描述` | 父 Issue | `Phase 1: 前后端基础框架搭建` |
+| `### N.M 子标题` | 子 Issue（parentId → 父 Issue） | `后端初始化` |
+| Phase 下的 `- 列表项` | 子 Issue 的 description 内容 | 合并为描述正文 |
+
+### 标签自动创建
+
+同步时自动为每个 Phase 创建对应标签（颜色取 labels.phase_colors 配置）：
+- 先用 list_issue_labels 检查标签是否已存在
+- 不存在时用 create_issue_label 创建，格式为 `Phase N`
+- 每个 Issue 自动打上所属 Phase 标签
+
+可选分类标签：根据子任务内容关键词自动打标
+- 含「前端」「UI」「组件」「布局」→ 标签 `frontend`
+- 含「后端」「API」「接口」「数据库」「Agent」→ 标签 `backend`
+- 含「联调」「对接」「测试」→ 标签 `integration`
+
+### 同步模式
+
+1. **全量同步**：「同步计划」→ 同步所有 Phase
+2. **按阶段同步**：「同步 Phase 1」或「把第一阶段同步一下」→ 仅同步指定 Phase
+3. **增量同步**：同步前通过 list_issues 检查已存在的同名 Issue，跳过已有的
+
+### 优先级映射
+
+Phase 1 → High(2)，Phase 2 → Medium(3)，Phase 3/4 → Low(4)
+
+### 操作流程
+
+1. 读取 plan_file，解析目标 Phase 及其子任务
+2. 检查并创建所需的 Phase 标签
+3. 逐个创建父 Issue（Phase），携带标签，获取返回的 Issue ID
+4. 在每个父 Issue 下创建子 Issue，通过 parentId 关联，同样携带标签
+5. 输出同步结果汇总表格（Issue 编号、标题、标签、状态、链接、新建/跳过）
+
+---
+
+## 二、意图识别规则
+
+### 1. 开始任务
+
+触发词：「开始做」「开始开发」「着手」「启动」「我要做」「搞一下」「处理」「开搞」「干活」「上手」
+
+操作流程：
+- **若用户明确要进入某一 Phase（例如「开始 Phase 3」「做第三阶段」）**：在编写或修改该 Phase 的业务代码之前，**必须先完成 Linear 状态同步**（本条与下节「五、Phase 交付与 Linear 联动」一致，不可跳过）：
+  1. 若 Linear 中尚无该 Phase 对应 Issue 结构：先按**第一节**对 `plan_file` 执行「同步 Phase N」（或全量同步），再继续。
+  2. 用 list_issues 按项目与 `Phase N` 标签筛选该 Phase 的父 Issue 及子 Issue；将本阶段将开展的子任务（或用户点名的任务）更新为 **In Progress**（save_issue）；上一阶段仍在 In Progress 的项视情况标为 **Done** 或 Todo（与用户意图一致即可）。
+  3. 向用户简短汇报：已同步/已更新的 Issue 与当前状态。
+- 通过 list_issues 搜索匹配的 Issue；不存在则 save_issue 创建
+- 状态更新为 "In Progress"
+- 推荐 Git 分支名并询问是否创建
+
+### 2. 完成任务
+
+触发词：「做完了」「搞定了」「完成了」「结束」「这个好了」「OK了」「收工」「关闭」
+
+操作流程：
+- 识别当前任务（通过分支名或上下文）
+- 状态更新为 "Done"
+- 提示是否提交代码并创建 PR
+
+### 3. 暂停/搁置
+
+触发词：「先放一下」「暂停」「回头再说」「搁置」「先不管」「挂起」「待定」
+
+操作流程：
+- 状态回退为 "Todo"
+- 如用户给出原因，通过 save_comment 添加评论
+
+### 4. 查看进度
+
+触发词：「现在做到哪了」「进度怎么样」「还有什么没做」「看看任务」「项目状态」「看板」「汇总一下」
+
+操作流程：
+- 通过 list_issues 拉取项目下所有 Issue
+- 按状态分组（Todo / In Progress / Done），并标注 Phase 标签
+- 用表格展示，含进度百分比统计
+
+### 5. 创建任务
+
+触发词：「加个任务」「新建一个」「记一下」「还需要做」「加个 todo」「补一个」「插个需求」
+
+操作流程：
+- save_issue 创建，关联项目和团队
+- 自动判断优先级：「紧急」「尽快」→ Urgent(1)，「重要」→ High(2)，默认 Normal(3)
+- 如提到 Phase 归属，自动打标签并设 parentId
+
+### 6. 分配任务
+
+触发词：「这个给我」「我来负责」「分配给我」「我接」「我来」
+
+操作流程：
+- 更新 assignee 为 "me"
+
+### 7. 提交代码 / 创建 PR
+
+触发词：「提交一下」「推一下代码」「提个 PR」「创建合并请求」「代码推上去」
+
+操作流程：
+- 执行 git add + commit（消息基于当前任务自动生成）
+- 询问是否 push 并创建 PR
+- PR 描述自动关联 Linear Issue 编号
+
+### 8. 查看某个 Phase 的任务
+
+触发词：「Phase 1 有哪些任务」「第二阶段的进度」「看看 Phase 3」
+
+操作流程：
+- 通过 list_issues 按 Phase 标签过滤
+- 展示该 Phase 下所有子任务及状态
+
+### 9. 批量状态变更
+
+触发词：「Phase 1 全部完成」「把第一阶段标记完成」「Phase 2 开始」
+
+操作流程：
+- 通过标签筛选该 Phase 所有 Issue
+- 批量更新状态（逐个调用 save_issue）
+- 输出变更汇总
+
+### 10. 添加备注
+
+触发词：「备注一下」「记录一下」「补充说明」「加个注释」
+
+操作流程：
+- 通过 save_comment 在对应 Issue 下添加评论
+
+---
+
+## 三、Git 分支命名规范
+
+根据任务类型自动推荐分支前缀：
+- 新功能：`feature/<issue-key>-<描述>`
+- Bug 修复：`fix/<issue-key>-<描述>`
+- 重构：`refactor/<issue-key>-<描述>`
+- 文档：`docs/<issue-key>-<描述>`
+
+描述部分用英文小写、连字符连接、不超过 3 个词。
+
+---
+
+## 四、执行原则
+
+1. 每次操作后给出简洁中文反馈，包含 Issue 编号和链接
+2. 意图模糊时先确认再执行
+3. Git 操作（创建分支、提交、推送）先告知再执行，等用户确认
+4. 所有 Linear 操作使用项目配置中的 team 与 linear_project（与 Linear 后台项目名一致）
+5. 同步操作完成后输出结果汇总表格
+
+---
+
+## 五、Phase 交付与 Linear 联动（强制）
+
+### 5.1 完成某个 Phase 后更新本地计划文件
+
+- 当用户表示某一 Phase **开发已完成**（或 Agent 已交付该 Phase 全部约定功能）时，必须更新项目配置中的 **`plan_file`**（当前为 `.cursor/plans/chatbi_系统规划_5e529f18.plan.md`）：
+  - 打开该文件前置 YAML 中的 `todos` 列表；
+  - 将该 Phase 范围内已完成条目的 `status` 改为 **`completed`**；
+  - 若仅完成部分子项，只更新对应 `id` 的条目，其余保持 `pending`。
+- 更新后可在回复中简要列出已勾选的 `id`，便于用户核对。
+
+### 5.2 开始新 Phase 开发前必须先同步 Linear
+
+- 触发场景：用户说「开始 Phase N」「做第 N 阶段」「开发 Phase N」等与**进入新阶段**等价的指令。
+- **在改代码之前**必须完成（若当前环境已配置 Linear MCP / 可用工具）：
+  1. **计划与看板对齐**：对该 Phase 执行第一节的同步策略（至少「同步 Phase N」），保证 Linear 上存在父 Issue + 子 Issue，且标题/范围与 `plan_file` 一致或可映射。
+  2. **状态落位**：将该 Phase 相关、即将开工的子 Issue（或用户指定的 Issue）设为 **In Progress**；必要时将上一阶段对应 Issue 标为 **Done**（若用户已确认上一阶段收尾）。
+  3. **再开始**实现该 Phase 的代码或配置变更。
+- 若 Linear 工具不可用或调用失败：明确告知用户原因，并给出需手动在 Linear 中执行的操作清单（同步计划、创建/更新 Issue、状态改为 In Progress），**仍应**更新 `plan_file` 中与「准备开工」相关的本地备注（若用户需要）——但不得在未说明的情况下假装已同步 Linear。
+
+### 5.3 与第二节「开始任务」的关系
+
+- 「开始开发 Phase N」同时触发**第二节 §1 开始任务**与**本节 §5.2**：Linear 前置同步优先于写代码。
+- 「做完了 Phase N」同时触发**第二节 §2 完成任务**与**本节 §5.1**：本地 `plan_file` 的 `todos` 与 Linear Done 状态应一致（在用户确认收尾的前提下）。
